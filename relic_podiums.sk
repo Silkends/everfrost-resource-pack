@@ -1,0 +1,237 @@
+# ==============================================================================
+# EverFrost Relic Podiums
+# Author: Silk
+# Paper 1.21.11 · Skript 2.17.2 · SkBee 3.25.4
+#
+# One podium per relic. Saved anchors survive restarts. The pedestal and its
+# holograms are temporary displays, so placing or moving a podium edits no blocks.
+# ==============================================================================
+
+options:
+    podium-items: "frostbite", "reindeer_horns", "snow_piercer", "candy_cane_blade", and "winters_kiss"
+    podium-arguments: "frostbite", "reindeerhorns", "snowpiercer", "candycaneblade", "winterskiss", and "all"
+    podium-parts: "foot", "column", "cap", "label", and "item"
+    podium-tag-prefix: everfrost.relic_podium.
+    podium-prefix: <dark_aqua><bold>EVERFROST</bold></dark_aqua> <gray>»</gray>
+
+
+# Display UUIDs use flat keys like frostbite-foot so unload can clean up every part.
+# The tag sweep is local and only runs when a podium moves, changes, or repairs.
+function ef_relic_podium_clear_visuals(itemId: text, anchor: location):
+    loop {@podium-parts}:
+        set {_key} to "%{_itemId}%-%loop-value%"
+        set {_uuid} to {-everfrost::relic_podium::display::%{_key}%}
+        if {_uuid} is set:
+            set {_display} to entity({_uuid})
+            if {_display} is set:
+                kill {_display}
+        delete {-everfrost::relic_podium::display::%{_key}%}
+
+    delete {-everfrost::relic_podium::shown::%{_itemId}%}
+    delete {-everfrost::relic_podium::retry::%{_itemId}%}
+    if world of {_anchor} is set:
+        if chunk at {_anchor} is loaded:
+            loop all entities in radius 4 around {_anchor}:
+                if loop-entity has the scoreboard tag "{@podium-tag-prefix}%{_itemId}%":
+                    kill loop-entity
+
+
+function ef_relic_podium_block(itemId: text, part: text, anchor: location, material: block data, width: number, thickness: number, bottom: number):
+    set {_edge} to {_width} / -2
+    spawn a block display at {_anchor}:
+        make event-display not persistent
+        add "{@podium-tag-prefix}%{_itemId}%" to scoreboard tags of event-display
+        set block data of event-display to {_material}
+        set transformation translation of event-display to vector from {_edge}, {_bottom}, {_edge}
+        set transformation scale of event-display to vector from {_width}, {_thickness}, {_width}
+        set display width of event-display to 2
+        set display height of event-display to 2
+        set {-everfrost::relic_podium::display::%{_itemId}%-%{_part}%} to uuid of event-display
+
+
+function ef_relic_podium_render(itemId: text, anchor: location, crafter: text):
+    ef_relic_podium_clear_visuals({_itemId}, {_anchor})
+    # If spawning is blocked, back off before another repair attempt.
+    set {-everfrost::relic_podium::retry::%{_itemId}%} to 5 seconds from now
+    ef_relic_podium_block({_itemId}, "foot", {_anchor}, polished deepslate, 1.4, 0.22, 0)
+    ef_relic_podium_block({_itemId}, "column", {_anchor}, chiseled deepslate, 0.86, 0.65, 0.22)
+    ef_relic_podium_block({_itemId}, "cap", {_anchor}, blue ice, 1.22, 0.18, 0.87)
+
+    set {_labelLocation} to location 1.55 meters above {_anchor}
+    set {_labelScale} to 2.35
+    set {_line} to "<gradient:#eeffff:#6edbff><bold>?</bold></gradient>"
+    if {_crafter} is not "":
+        # Borrow the registered model and base material only. A display never
+        # contains a registered relic or a second copy of the crafter's item.
+        set {_recipeResult} to result of recipe "everfrost:%{_itemId}%"
+        set {_visual} to paper with model "everfrost:%{_itemId}%"
+        if {_recipeResult} is set:
+            set {_visual} to type of {_recipeResult}
+            set {_model} to item model of {_recipeResult}
+            if {_model} is set:
+                set item model of {_visual} to {_model}
+
+        set {_itemLocation} to location 2.15 meters above {_anchor}
+        spawn an item display at {_itemLocation}:
+            make event-display not persistent
+            add "{@podium-tag-prefix}%{_itemId}%" to scoreboard tags of event-display
+            set item of event-display to {_visual}
+            set item transform of event-display to fixed position
+            set billboard of event-display to center
+            set transformation scale of event-display to vector from 1.85, 1.85, 1.85
+            set display width of event-display to 3
+            set display height of event-display to 3
+            set block light override of event-display to 15
+            set sky light override of event-display to 15
+            set {-everfrost::relic_podium::display::%{_itemId}%-item} to uuid of event-display
+
+        set {_labelLocation} to location 3.30 meters above {_anchor}
+        set {_labelScale} to 0.95
+        set {_name} to ef_relic_display_name({_itemId})
+        set {_line} to "<gradient:#efffff:#71deff><bold>%{_name}%</bold></gradient><newline><gray>Forged by</gray> <white><bold>%{_crafter}%</bold></white>"
+
+    spawn a text display at {_labelLocation}:
+        make event-display not persistent
+        add "{@podium-tag-prefix}%{_itemId}%" to scoreboard tags of event-display
+        set text of event-display to formatted {_line}
+        set billboard of event-display to center
+        set text alignment of event-display to center aligned
+        set line width of event-display to 260
+        set transformation scale of event-display to vector from {_labelScale}, {_labelScale}, {_labelScale}
+        set block light override of event-display to 15
+        set sky light override of event-display to 15
+        set {-everfrost::relic_podium::display::%{_itemId}%-label} to uuid of event-display
+
+    set {-everfrost::relic_podium::shown::%{_itemId}%} to {_crafter}
+
+
+function ef_relic_podium_visuals_present(itemId: text, crafter: text) :: boolean:
+    set {_parts::*} to "foot", "column", "cap", and "label"
+    if {_crafter} is not "":
+        add "item" to {_parts::*}
+    loop {_parts::*}:
+        set {_key} to "%{_itemId}%-%loop-value%"
+        set {_uuid} to {-everfrost::relic_podium::display::%{_key}%}
+        if {_uuid} is not set:
+            return false
+        set {_display} to entity({_uuid})
+        if {_display} is not set:
+            return false
+        if {_display} is not valid:
+            return false
+    return true
+
+
+# Read the completion record instead of inventory ownership or an active timer.
+# An admin-issued copy or a forge that is still running does not unlock the podium.
+function ef_relic_podium_sync(itemId: text):
+    set {_anchor} to {everfrost::relic_podium::anchor::%{_itemId}%}
+    if {_anchor} is not set:
+        stop
+    if world of {_anchor} is not set:
+        stop
+    if chunk at {_anchor} is not loaded:
+        stop
+
+    set {_crafter} to ""
+    if {everfrost::unique_crafting::crafted::%{_itemId}%} is true:
+        set {_crafter} to {everfrost::unique_crafting::crafter::%{_itemId}%}
+        if {_crafter} is not set:
+            set {_crafter} to "Unknown"
+
+    if {-everfrost::relic_podium::shown::%{_itemId}%} is {_crafter}:
+        if ef_relic_podium_visuals_present({_itemId}, {_crafter}) is true:
+            stop
+        set {_retryAt} to {-everfrost::relic_podium::retry::%{_itemId}%}
+        if {_retryAt} is set:
+            if {_retryAt} has not passed:
+                stop
+
+    ef_relic_podium_render({_itemId}, {_anchor}, {_crafter})
+
+
+function ef_relic_podium_remove(itemId: text):
+    set {_anchor} to {everfrost::relic_podium::anchor::%{_itemId}%}
+    if {_anchor} is set:
+        ef_relic_podium_clear_visuals({_itemId}, {_anchor})
+        delete {everfrost::relic_podium::anchor::%{_itemId}%}
+
+
+function ef_relic_podium_place(itemId: text, position: location):
+    ef_relic_podium_remove({_itemId})
+    set {_x} to floor(x-coordinate of {_position}) + 0.5
+    set {_z} to floor(z-coordinate of {_position}) + 0.5
+    set {_anchor} to location({_x}, y-coordinate of {_position}, {_z}, world of {_position})
+    set {everfrost::relic_podium::anchor::%{_itemId}%} to {_anchor}
+    ef_relic_podium_sync({_itemId})
+
+
+# At most five records are checked. Completed or reset forges and returning
+# chunks are reflected automatically without scanning entities on each check.
+every 2 seconds:
+    loop {everfrost::relic_podium::anchor::*}:
+        ef_relic_podium_sync(loop-index)
+
+
+on unload:
+    # Keep this inline so reload can unload the script after unregistering functions.
+    loop {-everfrost::relic_podium::display::*}:
+        set {_display} to entity(loop-value)
+        if {_display} is set:
+            kill {_display}
+    delete {-everfrost::relic_podium::*}
+
+
+command /relicpodium:
+    aliases: /podium
+    executable by: operators
+
+    subcommand place <weapon: text>:
+        suggestions:
+            loop {@podium-arguments}:
+                add loop-value to the suggestions for the text argument
+
+        trigger:
+            if sender is not a player:
+                send "{@podium-prefix} <gray>Run this in-game at the display location.</gray>" to sender
+                stop
+            set {_itemId} to ef_unique_craft_command_id({_weapon})
+            if {_itemId} is "":
+                send "{@podium-prefix} <red>Choose a relic or all.</red>" to sender
+                stop
+
+            set {_origin} to location of player
+            if {_itemId} is "all":
+                # Space the five podiums three blocks apart across the player's view.
+                set {_side} to -6
+                loop {@podium-items}:
+                    set {_position} to {_origin} offset by vector({_side}, 0, 0) using local axes
+                    ef_relic_podium_place(loop-value, {_position})
+                    add 3 to {_side}
+                send "{@podium-prefix} <green>Placed all five relic podiums.</green>" to sender
+            else:
+                ef_relic_podium_place({_itemId}, {_origin})
+                set {_name} to ef_relic_display_name({_itemId})
+                send "{@podium-prefix} <green>Placed the %{_name}% podium.</green>" to sender
+
+    subcommand remove <weapon: text>:
+        suggestions:
+            loop {@podium-arguments}:
+                add loop-value to the suggestions for the text argument
+
+        trigger:
+            set {_itemId} to ef_unique_craft_command_id({_weapon})
+            if {_itemId} is "":
+                send "{@podium-prefix} <red>Choose a relic or all.</red>" to sender
+                stop
+            if {_itemId} is "all":
+                loop {@podium-items}:
+                    ef_relic_podium_remove(loop-value)
+                send "{@podium-prefix} <green>Removed all relic podiums.</green>" to sender
+                stop
+            if {everfrost::relic_podium::anchor::%{_itemId}%} is not set:
+                send "{@podium-prefix} <gray>That relic has no podium.</gray>" to sender
+                stop
+            ef_relic_podium_remove({_itemId})
+            set {_name} to ef_relic_display_name({_itemId})
+            send "{@podium-prefix} <green>Removed the %{_name}% podium.</green>" to sender
